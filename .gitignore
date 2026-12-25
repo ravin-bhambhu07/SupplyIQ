@@ -25,9 +25,8 @@ replay_pid*
 *.iws
 *.ipr
 
-# ===== IDE: VS Code (keep shared workspace settings) =====
-.vscode/*
-!.vscode/settings.json
+# ===== IDE: VS Code =====
+.vscode/
 
 # ===== IDE: Eclipse / STS =====
 .apt_generated
