@@ -1,0 +1,46 @@
+# ===== Build output =====
+target/
+build/
+out/
+!.mvn/wrapper/maven-wrapper.jar
+
+# ===== Secrets / local env (never commit) =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+
+# ===== Logs / runtime =====
+*.log
+logs/
+hs_err_pid*
+replay_pid*
+
+# ===== IDE: IntelliJ =====
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# ===== IDE: VS Code (keep shared workspace settings) =====
+.vscode/*
+!.vscode/settings.json
+
+# ===== IDE: Eclipse / STS =====
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache
+
+# ===== Tool artifacts =====
+.github/modernize/
+
+# ===== OS =====
+.DS_Store
+Thumbs.db

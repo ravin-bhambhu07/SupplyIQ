@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: order-service
+
+  config:
+    import: optional:file:.env[.properties]
+
+  datasource:
+    url: ${ORDER_DB_URL:jdbc:postgresql://localhost:5532/order_db}
+    username: ${ORDER_DB_USERNAME:order_user}
+    password: ${ORDER_DB_PASSWORD}
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+server:
+  port: 8081
+
+logging:
+  level:
+    org.hibernate.SQL: debug
