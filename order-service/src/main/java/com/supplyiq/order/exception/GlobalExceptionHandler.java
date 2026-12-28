@@ -13,11 +13,12 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import com.supplyiq.order.dto.ErrorResponse;
+
+import feign.FeignException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -90,4 +91,51 @@ public class GlobalExceptionHandler {
         );
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
     }
+
+
+        // inventory-service (Feign) ki koi bhi error yahan aati hai.
+    // ex.status() = inventory ne kaunsa HTTP status diya. inventory band / timeout → -1
+    @ExceptionHandler(FeignException.class)
+    public ResponseEntity<ErrorResponse> handleInventoryError(FeignException ex) {
+
+        // 409 → stock kam. client ko bhi 409
+        if (ex.status() == 409) {
+            ErrorResponse body = new ErrorResponse(409, "Not enough stock for one or more products",
+                    Map.of(), Instant.now());
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+        }
+
+        // 404 → SKU exist nahi karta → client ne galat product bheja → 400
+        if (ex.status() == 404) {
+            ErrorResponse body = new ErrorResponse(400, "Unknown product in order",
+                    Map.of(), Instant.now());
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+        }
+
+        // baaki sab (500, 503, band, timeout) → inventory abhi theek nahi → 503
+        // asli detail log mein (debugging ke liye), client ko generic message
+        log.warn("Inventory call failed status={} message={}", ex.status(), ex.getMessage());
+        ErrorResponse body = new ErrorResponse(503, "Inventory is temporarily unavailable. Please try again later.",
+                Map.of(), Instant.now());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
+    }
+
+
+    // fallback se aayegi
+    @ExceptionHandler(InventoryUnavailableException.class)
+    public ResponseEntity<ErrorResponse> handleInventoryUnavailable(InventoryUnavailableException ex){
+
+        log.warn("Inventory unavailable: {}",ex.getCause() != null ? ex.getCause().toString() : ex.getMessage());
+
+        ErrorResponse body=new ErrorResponse(
+            503,
+            "Inventory is temporarily unavailable. Please try again later.",
+            Map.of(),
+            Instant.now()
+        );
+
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
+
+    }
+
 }

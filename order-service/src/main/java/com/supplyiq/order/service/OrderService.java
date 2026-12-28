@@ -1,104 +1,117 @@
 package com.supplyiq.order.service;
 
+import java.util.List;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.supplyiq.order.client.InventoryGateway;
+import com.supplyiq.order.client.ReserveItemRequest;
+import com.supplyiq.order.client.ReserveStockRequest;
 import com.supplyiq.order.dto.CreateOrderRequest;
 import com.supplyiq.order.dto.OrderItemRequest;
 import com.supplyiq.order.dto.OrderResponse;
+import com.supplyiq.order.dto.PageResponse;
 import com.supplyiq.order.entity.Order;
 import com.supplyiq.order.entity.OrderStatus;
+import com.supplyiq.order.exception.InvalidOrderStatusException;
 import com.supplyiq.order.exception.OrderNotFoundException;
 import com.supplyiq.order.mapper.OrderMapper;
 import com.supplyiq.order.repository.OrderRepository;
 
 @Service
 public class OrderService {
-    // yahan pe autowier na use krke constructor use krege
-    // production mein always constructor injection use kro
-    // because @Autowired mein tum feilds final nhi bna skte
-    // to immutablity nhi milti isliye constructor injection
-    // secomd tumhara feild private hota hai to unit testing mein
-    // tumhe repo object private ki wjh se milega hi nhi
-    // but constructor mn to tum daal skte ho
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+
     private final OrderRepository orderRepository;
     private final OrderMapper orderMapper;
+    private final OrderAuditLogService logService;
+    private final OrderMetrics metrics;
+    private final InventoryGateway inventoryGateway;
 
-    // slf4j logger for logging of this class
-    // slf4j standard hai hibernate, spring, kafka sb yhi use krte hn internally 
-    private static final Logger log= LoggerFactory.getLogger(OrderService.class); 
-    
-    // constructor injection
-    OrderService(OrderRepository orderRepository,OrderMapper orderMapper){
-        this.orderRepository=orderRepository;
-        this.orderMapper=orderMapper;
+    public OrderService(OrderRepository orderRepository, OrderMapper orderMapper,
+                        OrderAuditLogService logService, OrderMetrics metrics,
+                        InventoryGateway inventoryGateway) {
+        this.orderRepository = orderRepository;
+        this.orderMapper = orderMapper;
+        this.logService = logService;
+        this.metrics = metrics;
+        this.inventoryGateway = inventoryGateway;
     }
 
-    // transactional default mn bs unchecked exception pe rollback hota hai
-    // checked pe commit kr deta hai
     @Transactional
-    public OrderResponse createOrder(CreateOrderRequest request){
-        Order order=new Order(request.customerId());
-        
-        for(OrderItemRequest item: request.items()){
-            order.addItem(item.productSku(),item.quantity(),item.unitPrice());
+    public OrderResponse createOrder(CreateOrderRequest request) {
+        Order order = new Order(request.customerId());
+
+        for (OrderItemRequest item : request.items()) {
+            order.addItem(item.productSku(), item.quantity(), item.unitPrice());
         }
 
         Order savedOrder = orderRepository.saveAndFlush(order);
 
-        log.info("Order created id={} customerId={} total={} ",
-            savedOrder.getId(),
-            savedOrder.getCustomerId(),
-            savedOrder.getTotalAmount()
-        );
+        List<ReserveItemRequest> items = request.items().stream()
+                .map(item -> new ReserveItemRequest(item.productSku(), item.quantity()))
+                .toList();
+
+        // retry + circuit breaker + fallback ke saath inventory call
+        inventoryGateway.reserve(new ReserveStockRequest(savedOrder.getId(), items));
+
+        metrics.orderCreated();
+        log.info("Order created id={} customerId={} total={}",
+                savedOrder.getId(), savedOrder.getCustomerId(), savedOrder.getTotalAmount());
+
         return orderMapper.toResponse(savedOrder);
     }
 
-
-    // Transactional ka fayda read mn ye hai ki
-    // order mein items wali list lazy loading hai
-    // normal fetch mn wo nhi milti but agr hmein uski jrurat method
-    // mein pdi to bina transactional ke bs findbyid wali line mn
-    // connection bna hota hai db se uske aage wali line mn nhi
-    // but transactional mn connection jb tk method khtm nhi hota pkde rkhte hn
-    // to agr hmne getItems() kiya aage method mn to
-    // hmein list mil jayegi dubara db se nikalke
-    // readOnly = true isliye kiya ki hmne hibernate
-    // ko ye instruction di hai ki ye method sirf read ka hai isme kuch update nhi krna
-    // because hibernate dirty read chlata hai piche jb bhi
-    // koi object db se nikalte hn wo uska snapshot leta hai
-    // and last mn dekhta hai agr usme kuch change hua to new value bina hmare save()
-    // mthod call kiye wo db mn daal deta hai to isse bchne ke liye or memory bhi km use hogi
-    // production mein always read mein ye use hota hai
     @Transactional(readOnly = true)
-    public OrderResponse getOrder(Long id){
-        Order order=orderRepository.findById(id)
-        .orElseThrow(
-            () -> new OrderNotFoundException(id)
-        );
-
-        return orderMapper.toResponse(order);
-
-    }
-
-
-    // update order status
-    @Transactional
-    public OrderResponse updateOrderStatus(Long id,OrderStatus nextStatus){
+    public OrderResponse getOrder(Long id) {
         Order order = orderRepository.findById(id)
-        .orElseThrow(() -> new OrderNotFoundException(id));
+                .orElseThrow(() -> new OrderNotFoundException(id));
 
-        OrderStatus oldStatus=order.getStatus();
-        order.changeStatus(nextStatus);
-
-        log.info("Order status changed id={} {} -> {}",
-            id,
-            oldStatus,
-            nextStatus
-        );
         return orderMapper.toResponse(order);
     }
 
+    @Transactional
+    public OrderResponse updateOrderStatus(Long id, OrderStatus nextStatus) {
+        Order order = orderRepository.findById(id)
+                .orElseThrow(() -> new OrderNotFoundException(id));
+
+        OrderStatus oldStatus = order.getStatus();
+        try {
+            order.changeStatus(nextStatus);
+        } catch (InvalidOrderStatusException ex) {
+            logService.recordFailure(id, "STATUS_CHANGE_REJECTED", ex.getMessage());
+            throw ex;
+        }
+
+        // cancel → reserved stock wapas inventory ko
+        if (nextStatus == OrderStatus.CANCELLED) {
+            inventoryGateway.release(id);
+        }
+
+        metrics.statusChanged(nextStatus);
+        log.info("Order status changed id={} {} -> {}", id, oldStatus, nextStatus);
+        return orderMapper.toResponse(order);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<OrderResponse> getOrders(int page, int size) {
+        Pageable pageable = PageRequest.of(page, Math.min(size, 100), Sort.by("createdAt").descending());
+
+        Page<Order> orders = orderRepository.findAll(pageable);
+
+        List<OrderResponse> content = orders.getContent().stream()
+                .map(orderMapper::toResponse)
+                .toList();
+
+        return new PageResponse<>(content, orders.getNumber(), orders.getSize(),
+                orders.getTotalElements(), orders.getTotalPages());
+    }
 }

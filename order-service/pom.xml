@@ -28,6 +28,8 @@
 	</scm>
 	<properties>
 		<java.version>21</java.version>
+		<!-- Spring Cloud release train compatible with Spring Boot 4.2.x -->
+		<spring-cloud.version>2026.0.1</spring-cloud.version>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -41,6 +43,22 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc</artifactId>
+		</dependency>
+		<!-- Feign: declarative HTTP client for calling other services (version from Spring Cloud BOM below) -->
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-openfeign</artifactId>
+		</dependency>
+		<!-- Resilience4j: @Retry / @CircuitBreaker annotations, configured in application.yaml -->
+		<dependency>
+			<groupId>io.github.resilience4j</groupId>
+			<artifactId>resilience4j-spring-boot4</artifactId>
+			<version>2.4.0</version>
+		</dependency>
+		<!-- AOP: the Resilience4j annotations work through Spring proxies (aspects) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-aspectj</artifactId>
 		</dependency>
 
 		<dependency>
@@ -69,6 +87,19 @@
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
+
+	<!-- Spring Cloud BOM: matching versions for all Spring Cloud libraries -->
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>org.springframework.cloud</groupId>
+				<artifactId>spring-cloud-dependencies</artifactId>
+				<version>${spring-cloud.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 
 	<build>
 		<plugins>

@@ -14,6 +14,17 @@ spring:
     hibernate:
       ddl-auto: update
     open-in-view: false
+    properties:
+      hibernate:
+        default_batch_fetch_size: 50
+
+  cloud:
+    openfeign:
+      client:
+        config:
+          inventory-service:
+            connect-timeout: 2000
+            read-timeout: 5000
 
 server:
   port: 8081
@@ -21,3 +32,34 @@ server:
 logging:
   level:
     org.hibernate.SQL: debug
+  pattern:
+    correlation: "[%X{correlationId:-}] "
+
+# doosri services ke address. local = localhost:8082
+# EKS mein env variable INVENTORY_SERVICE_URL=http://inventory-service:8080 (Kubernetes service naam) set hoga, code nahi badlega
+clients:
+  inventory:
+    url: ${INVENTORY_SERVICE_URL:http://localhost:8082}
+
+resilience4j:
+  retry:
+    instances:
+      inventory:  # service name
+        max-attempts: 3  # 1 hit + 2 retry
+        wait-duration: 500ms # gap between retries
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - feign.RetryableException
+          - feign.FeignException$FeignServerException
+
+  circuitbreaker: 
+    instances:
+      inventory:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 3
+        ignore-exceptions:
+          - feign.FeignException$FeignClientException
