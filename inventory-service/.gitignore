@@ -1,0 +1,15 @@
+# Build output
+target/
+
+# Secrets
+.env
+*.env
+
+# IDE
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+
+# OS
+.DS_Store

@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: inventory-service
+
+  config:
+    import: optional:file:.env[.properties]
+
+  datasource:
+    url: ${INVENTORY_DB_URL:jdbc:postgresql://localhost:5533/inventory_db}
+    username: ${INVENTORY_DB_USERNAME:inventory_user}
+    password: ${INVENTORY_DB_PASSWORD}
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        default_batch_fetch_size: 50
+
+server:
+  port: 8082
+
+logging:
+  level:
+    org.hibernate.SQL: debug
+  pattern:
+    correlation: "[%X{correlationId:-}] "
